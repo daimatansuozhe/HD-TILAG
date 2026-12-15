@@ -36,6 +36,8 @@ The demo configuration uses eight synthetic stocks and trains for up to three ep
 
 ## Data
 
+This repository provides only part of the data used in the study. The included files illustrate the input formats and support example runs. Reproducing the manuscript results requires the original stock lists, the corresponding price and text histories, and the licensed inputs described below.
+
 The sample sizes and observation windows below come from Table 4 of the manuscript. Each configuration sets `model.num_stocks` to the Table 4 target. The last column counts distinct stocks with price histories in the supplied files during the configured period.
 
 | Dataset | Market | Observation window | Trading days | Table 4 target | Available stocks |
