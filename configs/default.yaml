@@ -66,3 +66,7 @@ training:
   num_workers: 0
   gradient_clip_norm: 1.0
   output_dir: runs/acl18
+
+backtest:
+  risk_free_daily: null
+  dtb3_csv: null

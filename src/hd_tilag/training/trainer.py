@@ -7,8 +7,16 @@ from typing import Any
 import numpy as np
 
 from hd_tilag.training.dataset import WindowDataset, load_processed
-from hd_tilag.training.metrics import backtest_metrics, classification_metrics
+from hd_tilag.training.metrics import backtest_metrics, classification_metrics, daily_risk_free
 from hd_tilag.utils.seed import set_seed
+
+
+def _check_universe(config, data):
+    tickers = config["data"].get("tickers")
+    if tickers is not None and sorted(map(str, tickers)) != data.tickers.tolist():
+        raise ValueError("Ticker list changed. Rerun preprocessing.")
+    if config["data"].get("strict_universe") and config["model"]["num_stocks"] != data.num_stocks:
+        raise ValueError("Processed universe differs from the configured stock count.")
 
 
 def train_model(config: dict[str, Any], processed_path: str | Path, project_root: Path | None = None) -> Path:
@@ -23,6 +31,7 @@ def train_model(config: dict[str, Any], processed_path: str | Path, project_root
     project_root = project_root or Path.cwd()
     set_seed(int(config.get("seed", 42)))
     data = load_processed(processed_path)
+    _check_universe(config, data)
     training_cfg = config["training"]
     model_cfg = config["model"]
     lookback = int(training_cfg["lookback_window"])
@@ -106,6 +115,7 @@ def train_model(config: dict[str, Any], processed_path: str | Path, project_root
                     "time_feature_dim": data.time_feature_dim,
                     "sentiment_dim": data.sentiment_features.shape[-1],
                     "num_stocks": data.num_stocks,
+                    "tickers": data.tickers.tolist(),
                     "selected_feature_names": data.selected_feature_names.tolist(),
                 },
                 best_path,
@@ -134,8 +144,11 @@ def evaluate_checkpoint(
     from hd_tilag.models import HDTILAG
 
     data = load_processed(processed_path)
+    _check_universe(config, data)
     device = _device(config.get("device", "auto"))
     checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
+    if checkpoint.get("tickers") != data.tickers.tolist():
+        raise ValueError("Missing or mismatched checkpoint universe. Retrain on the processed data.")
     model_cfg = config["model"]
     model = HDTILAG(
         time_feature_dim=int(checkpoint.get("time_feature_dim", data.time_feature_dim)),
@@ -153,10 +166,13 @@ def evaluate_checkpoint(
     loader = DataLoader(dataset, batch_size=int(config["training"]["batch_size"]), shuffle=False)
     industry_adj = torch.as_tensor(data.industry_adj, dtype=torch.float32, device=device)
     style_adj = torch.as_tensor(data.style_adj, dtype=torch.float32, device=device)
-    return evaluate_loader(model, loader, industry_adj, style_adj, device)
+    metrics = evaluate_loader(model, loader, industry_adj, style_adj, device, config.get("backtest", {}))
+    metrics["observed_stocks"] = data.num_stocks
+    metrics["expected_stocks"] = model_cfg.get("num_stocks")
+    return metrics
 
 
-def evaluate_loader(model, loader, industry_adj, style_adj, device) -> dict[str, Any]:
+def evaluate_loader(model, loader, industry_adj, style_adj, device, backtest=None) -> dict[str, Any]:
     import torch
     import torch.nn.functional as F
 
@@ -165,7 +181,7 @@ def evaluate_loader(model, loader, industry_adj, style_adj, device) -> dict[str,
     all_probs: list[np.ndarray] = []
     all_labels: list[np.ndarray] = []
     all_masks: list[np.ndarray] = []
-    all_returns: list[np.ndarray] = []
+    indices: list[np.ndarray] = []
     with torch.no_grad():
         for batch in loader:
             time_features = batch["time_features"].to(device=device, dtype=torch.float32)
@@ -179,16 +195,24 @@ def evaluate_loader(model, loader, industry_adj, style_adj, device) -> dict[str,
             all_probs.append(torch.sigmoid(logits).detach().cpu().numpy())
             all_labels.append(labels.detach().cpu().numpy())
             all_masks.append(mask.detach().cpu().numpy())
-            all_returns.append(batch["returns"].detach().cpu().numpy())
+            indices.append(batch["target_index"].detach().cpu().numpy())
 
     probs = np.concatenate(all_probs, axis=0) if all_probs else np.empty((0, 0))
     labels = np.concatenate(all_labels, axis=0) if all_labels else np.empty((0, 0))
     masks = np.concatenate(all_masks, axis=0) if all_masks else np.empty((0, 0))
-    returns = np.concatenate(all_returns, axis=0) if all_returns else np.empty((0, 0))
+    trading = {}
+    if backtest is not None and indices:
+        rows = np.concatenate(indices)
+        data = loader.dataset.data
+        trading = backtest_metrics(
+            probs, data.opening[rows], data.close[rows],
+            can_buy=data.can_buy[rows], can_sell=data.can_sell[rows],
+            risk_free_daily=daily_risk_free(backtest, data.dates[rows]),
+        )
     return {
         "loss": float(np.mean(losses)) if losses else 0.0,
         "classification": classification_metrics(probs, labels, masks),
-        "backtest": backtest_metrics(probs, returns, masks),
+        "backtest": trading,
     }
 
 

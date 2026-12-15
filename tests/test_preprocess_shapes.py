@@ -30,3 +30,26 @@ def test_preprocess_demo_shapes(monkeypatch, tmp_path):
     assert data["time_features"].shape == (40, 5, 8)
     assert data["sentiment_features"].shape == (40, 5, 3)
     assert data["industry_adj"].shape == (5, 5)
+
+    from hd_tilag.training.dataset import WindowDataset, load_processed
+
+    processed = load_processed(output)
+    windows = WindowDataset(processed, 8, "test")
+    t = processed.val_end
+    assert windows[0]["target_index"] == t
+    np.testing.assert_array_equal(windows[0]["time_features"], processed.time_features[t-8:t])
+    np.testing.assert_array_equal(windows[0]["sentiment_features"], processed.sentiment_features[t-8:t])
+    assert windows[-1]["target_index"] == processed.num_dates - 1
+
+
+def test_paper_counts_and_strict_universe():
+    import pytest
+    from types import SimpleNamespace
+    from hd_tilag.training.trainer import _check_universe
+
+    for name, count in (("acl18", 87), ("bigdata22", 50), ("cmin", 111)):
+        config = load_config(Path(__file__).resolve().parents[1] / "configs" / f"{name}.yaml")
+        assert config["model"]["num_stocks"] == count
+        config["data"]["strict_universe"] = True
+        with pytest.raises(ValueError, match="stock count"):
+            _check_universe(config, SimpleNamespace(num_stocks=count - 1))

@@ -13,6 +13,9 @@ class ProcessedData:
     labels: np.ndarray
     returns: np.ndarray
     close: np.ndarray
+    opening: np.ndarray
+    can_buy: np.ndarray
+    can_sell: np.ndarray
     industry_adj: np.ndarray
     style_adj: np.ndarray
     dates: np.ndarray
@@ -36,12 +39,17 @@ class ProcessedData:
 
 def load_processed(path: str | Path) -> ProcessedData:
     loaded = np.load(path, allow_pickle=True)
+    if "opening" not in loaded:
+        raise ValueError("Old processed data. Rerun preprocessing and retrain.")
     return ProcessedData(
         time_features=loaded["time_features"].astype(np.float32),
         sentiment_features=loaded["sentiment_features"].astype(np.float32),
         labels=loaded["labels"].astype(np.float32),
         returns=loaded["returns"].astype(np.float32),
-        close=loaded["close"].astype(np.float32),
+        close=loaded["close"],
+        opening=loaded["opening"],
+        can_buy=loaded["can_buy"],
+        can_sell=loaded["can_sell"],
         industry_adj=loaded["industry_adj"].astype(np.float32),
         style_adj=loaded["style_adj"].astype(np.float32),
         dates=loaded["dates"],
@@ -60,14 +68,14 @@ class WindowDataset:
         self.lookback = lookback
         self.split = split
         if split == "train":
-            start, end = lookback - 1, data.train_end - 1
+            start, end = lookback, data.train_end - 1
         elif split in {"val", "validation"}:
             start, end = data.train_end, data.val_end - 1
         elif split == "test":
             start, end = data.val_end, data.num_dates - 1
         else:
             raise ValueError(f"Unknown split: {split}")
-        self.target_indices = np.arange(max(start, lookback - 1), max(start, end) + 1)
+        self.target_indices = np.arange(max(start, lookback), end + 1)
         self.target_indices = self.target_indices[self.target_indices < data.num_dates]
 
     def __len__(self) -> int:
@@ -75,12 +83,12 @@ class WindowDataset:
 
     def __getitem__(self, idx: int) -> dict[str, np.ndarray]:
         target_idx = int(self.target_indices[idx])
-        start = target_idx - self.lookback + 1
+        start = target_idx - self.lookback
         labels = self.data.labels[target_idx]
         mask = np.isfinite(labels).astype(np.float32)
         return {
-            "time_features": self.data.time_features[start : target_idx + 1],
-            "sentiment_features": self.data.sentiment_features[start : target_idx + 1],
+            "time_features": self.data.time_features[start:target_idx],
+            "sentiment_features": self.data.sentiment_features[start:target_idx],
             "labels": np.nan_to_num(labels, nan=0.0).astype(np.float32),
             "mask": mask,
             "returns": np.nan_to_num(self.data.returns[target_idx], nan=0.0).astype(np.float32),

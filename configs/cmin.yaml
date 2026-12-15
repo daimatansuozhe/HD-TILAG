@@ -8,7 +8,7 @@ data:
     end: 2021-12-31
 
 model:
-  num_stocks: 113
+  num_stocks: 111
   hidden_size: 256
   num_layers: 3
   num_heads: 8

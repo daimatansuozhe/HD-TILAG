@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -32,10 +33,37 @@ def preprocess_dataset(config: dict[str, Any], project_root: Path | None = None)
     prices = prices.sort_values(["date", "ticker"]).copy()
     prices["date"] = prices["date"].dt.normalize()
 
+    prices["ticker"] = prices["ticker"].astype(str)
+    universe = data_cfg.get("tickers")
+    if universe is not None:
+        wanted = set(map(str, universe))
+        missing = wanted - set(prices["ticker"])
+        if missing:
+            raise ValueError(f"Missing in-window price histories for {sorted(missing)}")
+        prices = prices[prices["ticker"].isin(wanted)].copy()
     tickers = sorted(prices["ticker"].astype(str).unique().tolist())
+    expected = config["model"].get("num_stocks")
+    if expected and len(tickers) != expected:
+        msg = f"{processed_name}: expected {expected} stocks, observed {len(tickers)}"
+        if data_cfg.get("strict_universe", False) or universe is not None:
+            raise ValueError(msg)
+        warnings.warn(msg + ". Using available histories only.", stacklevel=2)
     dates = pd.Series(sorted(prices["date"].unique()))
 
-    frame = add_technical_indicators(prices)
+    def flag(name):
+        if name not in prices:
+            return np.zeros((len(dates), len(tickers)), dtype=bool)
+        return _to_matrix(prices, dates, tickers, name) == 1
+
+    opening = _to_matrix(prices, dates, tickers, "open")
+    close = _to_matrix(prices, dates, tickers, "close")
+    suspended = flag("suspended")
+    close[suspended | (close <= 0)] = np.nan
+    opening[suspended | (opening <= 0)] = np.nan
+    can_buy = np.isfinite(opening) & ~flag("buy_blocked")
+    can_sell = np.isfinite(opening) & ~flag("sell_blocked")
+
+    frame = add_technical_indicators(prices.drop(columns=["suspended", "buy_blocked", "sell_blocked"], errors="ignore"))
     frame = _merge_macro(frame, macro, feature_cfg)
     frame = _add_targets(
         frame,
@@ -48,7 +76,6 @@ def preprocess_dataset(config: dict[str, Any], project_root: Path | None = None)
     full_tensor = _to_tensor(frame, dates, tickers, feature_names)
     labels = _to_matrix(frame, dates, tickers, "target")
     returns = _to_matrix(frame, dates, tickers, "return")
-    close = _to_matrix(frame, dates, tickers, "close")
 
     if news is not None:
         require_columns(news, ["date", "ticker"], "news.csv")
@@ -73,11 +100,11 @@ def preprocess_dataset(config: dict[str, Any], project_root: Path | None = None)
 
     train_end, val_end = chronological_boundaries(len(dates), data_cfg.get("split", {}))
     selection = select_features(
-        full_tensor,
-        labels,
+        full_tensor[:-1],
+        labels[1:],
         feature_names=feature_names,
         k=int(feature_cfg.get("selected_time_series_features", 32)),
-        train_end=train_end,
+        train_end=train_end - 1,
         lasso_alpha=float(feature_cfg.get("feature_selection", {}).get("lasso_alpha", 0.001)),
         random_state=int(feature_cfg.get("feature_selection", {}).get("random_state", 42)),
         max_samples=int(feature_cfg.get("feature_selection", {}).get("max_samples", 50000)),
@@ -91,7 +118,10 @@ def preprocess_dataset(config: dict[str, Any], project_root: Path | None = None)
         sentiment_features=sentiment_tensor.astype(np.float32),
         labels=labels.astype(np.float32),
         returns=returns.astype(np.float32),
-        close=close.astype(np.float32),
+        close=close,
+        opening=opening,
+        can_buy=can_buy,
+        can_sell=can_sell,
         industry_adj=industry_adj.astype(np.float32),
         style_adj=style_adj.astype(np.float32),
         dates=np.array([pd.Timestamp(d).strftime("%Y-%m-%d") for d in dates], dtype=object),
@@ -105,6 +135,8 @@ def preprocess_dataset(config: dict[str, Any], project_root: Path | None = None)
         "processed_file": str(output_path),
         "num_dates": len(dates),
         "num_stocks": len(tickers),
+        "expected_stocks": expected,
+        "tickers": tickers,
         "num_time_features_before_selection": len(feature_names),
         "num_time_features_after_selection": len(selection.selected_names),
         "selected_feature_names": selection.selected_names,
@@ -168,7 +200,7 @@ def _merge_macro(frame: pd.DataFrame, macro: pd.DataFrame | None, feature_cfg: d
 
     dates = pd.DataFrame({"date": sorted(frame["date"].unique())})
     aligned = pd.merge_asof(dates, macro[["date", *macro_columns]], on="date", direction="backward")
-    aligned[macro_columns] = aligned[macro_columns].ffill().bfill().fillna(0.0)
+    aligned[macro_columns] = aligned[macro_columns].ffill().fillna(0.0)
     return frame.merge(aligned, on="date", how="left")
 
 
@@ -181,8 +213,8 @@ def _add_targets(
     frames: list[pd.DataFrame] = []
     for _, group in frame.sort_values(["ticker", "date"]).groupby("ticker", sort=False):
         g = group.copy()
-        future_close = g["close"].shift(-target_horizon)
-        g["return"] = (future_close - g["close"]) / g["close"].replace(0, np.nan)
+        previous = g["close"].shift(target_horizon).replace(0, np.nan)
+        g["return"] = g["close"] / previous - 1
         g["target"] = np.nan
         g.loc[g["return"] > up_threshold, "target"] = 1.0
         g.loc[g["return"] < down_threshold, "target"] = 0.0

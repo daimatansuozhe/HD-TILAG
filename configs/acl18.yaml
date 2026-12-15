@@ -8,7 +8,7 @@ data:
     end: 2015-12-30
 
 model:
-  num_stocks: 81
+  num_stocks: 87
   hidden_size: 256
   num_layers: 3
   num_heads: 8

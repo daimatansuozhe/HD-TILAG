@@ -47,6 +47,8 @@ def load_price_directory(
         if path.name.startswith("."):
             continue
         frame = read_csv_standard(path)
+        if frame.empty:
+            continue
         frame["ticker"] = path.stem
         frames.append(frame)
     if not frames:
@@ -57,7 +59,9 @@ def load_price_directory(
     prices["ticker"] = prices["ticker"].astype(str)
     prices = _filter_date_range(prices, start_date, end_date)
     keep = ["date", "ticker", "open", "high", "low", "close", "volume"]
-    prices = prices[keep].dropna(subset=keep)
+    keep.extend(k for k in ("suspended", "buy_blocked", "sell_blocked") if k in prices)
+    prices = prices[keep].dropna(subset=["date", "ticker"])
+    prices = prices[prices[["open", "close"]].notna().any(axis=1)]
     return prices.sort_values(["date", "ticker"]).reset_index(drop=True)
 
 

@@ -94,7 +94,7 @@ def add_technical_indicators(prices: pd.DataFrame) -> pd.DataFrame:
     out = pd.concat(frames, ignore_index=True)
     numeric_cols = out.select_dtypes(include=[np.number]).columns
     out[numeric_cols] = out[numeric_cols].replace([np.inf, -np.inf], np.nan)
-    out[numeric_cols] = out.groupby("ticker", sort=False)[numeric_cols].ffill().bfill()
+    out[numeric_cols] = out.groupby("ticker", sort=False)[numeric_cols].ffill()
     out[numeric_cols] = out[numeric_cols].fillna(0.0)
     return out
 

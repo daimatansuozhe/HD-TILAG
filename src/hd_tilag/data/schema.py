@@ -35,7 +35,7 @@ def standardize_columns(df: pd.DataFrame) -> pd.DataFrame:
     rename: dict[str, str] = {}
     normalized = {_clean_col(c): c for c in df.columns}
     for canonical, aliases in COLUMN_ALIASES.items():
-        for alias in aliases:
+        for alias in sorted(aliases, key=lambda name: (name != canonical, name)):
             if alias in normalized:
                 rename[normalized[alias]] = canonical
                 break

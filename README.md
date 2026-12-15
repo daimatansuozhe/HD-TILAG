@@ -6,7 +6,7 @@ Xiaohan Yu, Zhichao Lv, Chen Shen, and Chao Chen
 
 HD-TILAG predicts whether a stock price will rise or fall on the next trading day. It combines historical market data, financial sentiment, and relationships between stocks that share an industry or investment style.
 
-This repository provides a reference implementation for preprocessing, training, and evaluation. Start with the [synthetic example](#quick-start) to check your installation. For comparisons with the manuscript, review the [differences between the paper and the public implementation](#reproduction-notes) first.
+This repository provides a reference implementation for preprocessing, training, and evaluation. Start with the synthetic example to check your installation. For comparisons with the manuscript, review the differences between the paper and the public implementation first.
 
 ## Model
 
@@ -16,11 +16,9 @@ This repository provides a reference implementation for preprocessing, training,
 
 ## Quick start
 
-Use Python 3.9 or later. Run the commands from the repository root after cloning.
+Use Python 3.9 or later. Run the commands from the repository root after cloning or downloading the project.
 
 ```bash
-git clone https://github.com/daimatansuozhe/HD-TILAG.git
-cd HD-TILAG
 python -m venv .venv
 source .venv/bin/activate
 ```
@@ -34,19 +32,19 @@ python -m hd_tilag.cli.make_demo_data --output-dir data/raw/DEMO
 python -m hd_tilag.cli.run_experiments --configs configs/demo.yaml
 ```
 
-The [demo configuration](configs/demo.yaml) uses eight synthetic stocks and trains for up to three epochs. The runner prints evaluation metrics as JSON. Demo scores are useful for checking the pipeline and have no empirical interpretation.
+The demo configuration uses eight synthetic stocks and trains for up to three epochs. The runner prints evaluation metrics as JSON. Demo scores are useful for checking the pipeline and have no empirical interpretation.
 
 ## Data
 
-The sample sizes and observation windows below come from Table 4 of the manuscript. The last column shows the separate `model.num_stocks` setting in each example configuration.
+The sample sizes and observation windows below come from Table 4 of the manuscript. Each configuration sets `model.num_stocks` to the Table 4 target. The last column counts distinct stocks with price histories in the supplied files during the configured period.
 
-| Dataset | Market | Observation window | Trading days | Stocks in Table 4 | Configured stocks |
+| Dataset | Market | Observation window | Trading days | Table 4 target | Available stocks |
 | --- | --- | --- | ---: | ---: | ---: |
-| [ACL18](configs/acl18.yaml) | US, S&P 500 | 2014-01-02 to 2015-12-30 | 482 | 87 | 81 |
-| [BIGDATA22](configs/bigdata22.yaml) | US, NASDAQ-100 | 2019-07-05 to 2020-06-30 | 251 | 50 | 48 |
-| [CMIN](configs/cmin.yaml) | China, CSI 300 | 2020-01-01 to 2021-12-31 | 504 | 111 | 113 |
+| ACL18 | US, S&P 500 | 2014-01-02 to 2015-12-30 | 482 | 87 | 81 |
+| BIGDATA22 | US, NASDAQ-100 | 2019-07-05 to 2020-06-30 | 251 | 50 | 48 |
+| CMIN | China, CSI 300 | 2020-01-01 to 2021-12-31 | 504 | 111 | 113 |
 
-Obtain the benchmark datasets from the sources cited in Section 4.1 of the manuscript. The study also uses macroeconomic variables, industry classifications, and firm-level financial attributes from TongHuaShun iFinD. These inputs are subject to third-party licensing restrictions. Obtain them through authorized access. Questions about the study data can be directed to the corresponding author, Xiaohan Yu, at [yuxiaohan188@zjgsu.edu.cn](mailto:yuxiaohan188@zjgsu.edu.cn).
+Obtain the benchmark datasets from the sources cited in Section 4.1 of the manuscript. The study also uses macroeconomic variables, industry classifications, and firm-level financial attributes from TongHuaShun iFinD. These inputs are subject to third-party licensing restrictions. Obtain them through authorized access.
 
 Place the input files under `data/raw/<DATASET>/`, using `ACL18`, `BIGDATA22`, or `CMIN` as the directory name.
 
@@ -58,7 +56,7 @@ macro_eco/filled_macro_economy.csv
 style_industry/sector_style.csv
 ```
 
-The [preprocessor](src/hd_tilag/data/preprocess.py) also accepts the flat CSV layout illustrated by the [demo generator](src/hd_tilag/cli/make_demo_data.py), with `prices.csv`, `news.csv`, `metadata.csv`, and `macro.csv`.
+The preprocessor also accepts the flat CSV layout illustrated by the demo generator, with `prices.csv`, `news.csv`, `metadata.csv`, and `macro.csv`.
 
 ## Run experiments
 
@@ -68,7 +66,9 @@ To inspect the data before training, run the following command for ACL18.
 python -m hd_tilag.cli.run_experiments --configs configs/acl18.yaml --preprocess-only
 ```
 
-Check the dates, stock count, and split boundaries in `data/processed/acl18_metadata.json`. The trainer derives the stock count from the processed data. Verify the actual ticker universe against the manuscript before comparing results. Changing the YAML count alone does not select the sample.
+Preprocessing warns when the available count differs from the configured target. For a strict count check, set `data.strict_universe: true` in the dataset configuration. To select a verified sample, supply `data.tickers` as a YAML list of quoted ticker symbols, including any leading zeros. Preprocessing rejects missing histories and mismatched list sizes. The BIGDATA22 file for HON contains only a header.
+
+Regenerate processed files and retrain before evaluation. Earlier archives lack opening prices and earlier checkpoints use a different target alignment. Check the dates, stock count, ticker list, and split boundaries in `data/processed/acl18_metadata.json`. The trainer derives the stock count from the processed data. Verify the actual ticker universe against the manuscript before comparing results. Changing the YAML count alone does not select the sample.
 
 Train on the processed data and evaluate the best checkpoint on the test split.
 
@@ -95,8 +95,25 @@ The study uses a chronological 80% training, 10% validation, and 10% test split.
 
 ## Reproduction notes
 
-The table summarizes the manuscript experiments. Running the default configuration once will produce a separate set of metrics.
+The results above are from the manuscript experiments. Running the default configuration once will produce a separate set of metrics.
 
-- **Sentiment.** The paper uses a fine-tuned DeepSeek-V4 model. Its final sentiment weights are not included in this release. The [sentiment module](src/hd_tilag/features/sentiment.py) aggregates supplied `sentiment` labels. When only text is available, it uses an English word list. For Chinese text in CMIN, supply sentiment labels appropriate to the language.
-- **Evaluation.** The [default configuration](configs/default.yaml) specifies one seed. To compare classification results across runs, record the seed, input dates, ticker list, and sentiment source for each run.
-- **Backtesting.** The [evaluation helper](src/hd_tilag/training/metrics.py) averages returns for the top 20% of eligible stocks ranked by predicted probability. Eligibility uses the evaluation mask, which depends on realized labels. This diagnostic cannot be used as a tradable strategy. The manuscript’s portfolio analysis uses a separate execution procedure with transaction costs of 0.03% per executed buy or sell order. The helper does not reproduce the portfolio results in Tables 7 and 9.
+- **Sentiment.** The paper uses a fine-tuned DeepSeek-V4 model. Its final sentiment weights are not included in this release. The sentiment module aggregates supplied `sentiment` labels. When only text is available, it uses an English word list. For Chinese text in CMIN, supply sentiment labels appropriate to the language.
+- **Evaluation.** The default configuration specifies one seed. To compare classification results across runs, record the seed, input dates, ticker list, and sentiment source for each run.
+## Portfolio evaluation
+
+The input window ends on the trading session before the prediction date. Classification excludes intermediate returns from the loss and classification metrics. Portfolio selection uses the full tradable universe independently of the realized return.
+
+1. At the open, sell executable positions whose predicted probability of an increase is below 0.5.
+2. Rank all eligible stocks by that probability. Divide available cash, including sale proceeds, equally among up to ten stocks. Existing positions can receive additional shares. A change in rank alone never triggers a sale.
+3. Charge 0.03% on each executed purchase and sale. The simulation permits fractional shares, uses no leverage or short positions, and pays no interest on cash.
+4. Mark holdings at the close, carrying forward the last available close during suspensions. Liquidate remaining holdings at their final available closing prices and deduct the selling fee.
+
+The simulator uses observed session dates and unfilled opening prices. Missing or nonpositive opening prices prevent execution. Optional numeric price columns `suspended`, `buy_blocked`, and `sell_blocked` use 1 to indicate a restriction and 0 otherwise. Supply exchange-specific restrictions when available. OHLCV files alone do not identify every price-limit restriction.
+
+For the Sharpe ratio, set `backtest.dtb3_csv` to a FRED CSV with dates in the first column and annual percentage yields in `DTB3`. Include an observation before the first evaluation date. The code uses the latest preceding yield divided by 100 and 252. Alternatively, set `backtest.risk_free_daily` to a daily decimal rate. Without a rate, the Sharpe ratio is reported as `null`. Annualized return uses 252 sessions and maximum drawdown includes initial capital.
+
+## Code availability
+
+Due to the needs of subsequent work, we are currently providing a simplified version of the model and example implementations. The full project code will be gradually released in future updates.
+
+We appreciate your understanding. If you have any specific questions or requests regarding the code, please feel free to contact us.
